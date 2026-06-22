@@ -1,0 +1,22 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.Python
+*.egg-info/
+
+# Env / secrets
+.env
+.env.*
+
+# Generated output (may contain real lead data)
+output/
+
+# OS / editor
+.DS_Store
+*.swp
+
+# Vercel
+.vercel
