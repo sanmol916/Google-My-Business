@@ -1,0 +1,21 @@
+# Deploy on Render for TRULY UNLIMITED runs (no serverless timeout).
+# 1) Push this repo to GitHub (done).
+# 2) On https://render.com  ->  New  ->  Web Service  ->  connect this repo.
+# 3) Render auto-detects this file. Add the GOOGLE_MAPS_API_KEY env var.
+# 4) Do NOT set GMB_MAX_QUERIES  ->  the app stays uncapped.
+#
+# --timeout 0 (in the start command) disables gunicorn's worker timeout, so a
+# single big run can take as long as it needs. The free Render plan sleeps when
+# idle and may have its own request limits; the paid plan removes those.
+services:
+  - type: web
+    name: gmb-leads
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn api.index:app --workers 1 --threads 4 --timeout 0 --bind 0.0.0.0:$PORT
+    envVars:
+      - key: GOOGLE_MAPS_API_KEY
+        sync: false
+      - key: PYTHON_VERSION
+        value: "3.11.9"
