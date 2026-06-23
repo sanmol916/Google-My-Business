@@ -389,7 +389,8 @@ APP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
           <input type="text" id="categories" name="categories" value="{{ cats_text|e }}"
                  placeholder="beauty salon, dental clinic, web design agency, cafe, gym">
           <div class="chips">{% for c in chip_cats %}<span class="chip" data-cat="{{ c|e }}">{{ c }}</span>{% endfor %}</div>
-          <button class="btn" type="submit" name="run" value="1" id="runBtn">
+          <input type="hidden" name="run" value="1">
+          <button class="btn" type="submit" id="runBtn">
             <span class="spin" id="spin"></span>Find leads &rarr;</button>
           <div class="hint">{% if cap %}Capped to {{ cap }} searches per run. {% else %}No per-run limit. {% endif %}Each place &times; keyword uses Google quota. Big runs may take a while.</div>
         </div>
