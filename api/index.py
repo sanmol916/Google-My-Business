@@ -389,6 +389,25 @@ APP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
           <input type="text" id="categories" name="categories" value="{{ cats_text|e }}"
                  placeholder="beauty salon, dental clinic, web design agency, cafe, gym">
           <div class="chips">{% for c in chip_cats %}<span class="chip" data-cat="{{ c|e }}">{{ c }}</span>{% endfor %}</div>
+          <div class="grid2" style="margin-top:16px">
+            <div>
+              <label for="min_rating">Minimum rating</label>
+              <select id="min_rating" name="min_rating">
+                <option value="0" {{ 'selected' if min_rating==0 else '' }}>Any rating</option>
+                <option value="3" {{ 'selected' if min_rating==3 else '' }}>3.0+ stars</option>
+                <option value="3.5" {{ 'selected' if min_rating==3.5 else '' }}>3.5+ stars</option>
+                <option value="4" {{ 'selected' if min_rating==4 else '' }}>4.0+ stars</option>
+                <option value="4.5" {{ 'selected' if min_rating==4.5 else '' }}>4.5+ stars</option>
+              </select>
+              <div class="hint">Filters out low-rated (and, if set, unrated) businesses.</div>
+            </div>
+            <div>
+              <label for="min_reviews">Minimum number of reviews</label>
+              <input type="number" id="min_reviews" name="min_reviews" min="0" step="1"
+                     value="{{ min_reviews }}" placeholder="0">
+              <div class="hint">e.g. 10 to skip brand-new places with few reviews.</div>
+            </div>
+          </div>
           <input type="hidden" name="run" value="1">
           <button class="btn" type="submit" id="runBtn">
             <span class="spin" id="spin"></span>Find leads &rarr;</button>
@@ -415,15 +434,15 @@ APP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
             <div class="panel active" id="panel-no">
               <div class="dlbar">{% if csv_no %}<a class="dl alt" download="leads_NO_website.csv" href="data:text/csv;base64,{{ csv_no }}">&darr; Download CSV (no website)</a>{% endif %}</div>
               {% if no_website %}<div class="tablewrap"><table>
-                <tr><th>Business</th><th>Keyword</th><th>Location</th><th>Phone</th><th>Address</th><th>Rating</th><th>Maps</th></tr>
-                {% for r in no_website %}<tr><td>{{ r.business_name }}</td><td>{{ r.category }}</td><td>{{ r.location }}</td><td>{{ r.phone }}</td><td>{{ r.address }}</td><td>{{ r.rating }}{% if r.reviews %} ({{ r.reviews }}){% endif %}</td><td>{% if r.maps_url %}<a class="maps" href="{{ r.maps_url }}" target="_blank" rel="noopener">open</a>{% endif %}</td></tr>{% endfor %}
+                <tr><th>Business</th><th>Type</th><th>Location</th><th>Phone</th><th>Address</th><th>Rating</th><th>Opening hours</th><th>Photos</th><th>Maps</th></tr>
+                {% for r in no_website %}<tr><td>{{ r.business_name }}</td><td>{{ r.primary_type or r.category }}</td><td>{{ r.location }}</td><td>{{ r.phone }}</td><td>{{ r.address }}</td><td>{{ r.rating }}{% if r.reviews %} ({{ r.reviews }}){% endif %}</td><td style="max-width:240px;white-space:normal">{{ r.opening_hours }}</td><td>{% if r.photo_urls %}<a class="maps" href="{{ r.photo_urls.split(' | ')[0] }}" target="_blank" rel="noopener">view</a>{% endif %}</td><td>{% if r.maps_url %}<a class="maps" href="{{ r.maps_url }}" target="_blank" rel="noopener">open</a>{% endif %}</td></tr>{% endfor %}
               </table></div>{% else %}<div class="empty">No no-website businesses found. Try other places/keywords.</div>{% endif %}
             </div>
             <div class="panel" id="panel-yes">
               <div class="dlbar">{% if csv_yes %}<a class="dl" download="leads_WITH_website.csv" href="data:text/csv;base64,{{ csv_yes }}">&darr; Download CSV (with website)</a>{% endif %}</div>
               {% if with_website %}<div class="tablewrap"><table>
-                <tr><th>Business</th><th>Keyword</th><th>Location</th><th>Phone</th><th>Website</th><th>Rating</th><th>Maps</th></tr>
-                {% for r in with_website %}<tr><td>{{ r.business_name }}</td><td>{{ r.category }}</td><td>{{ r.location }}</td><td>{{ r.phone }}</td><td>{% if r.website %}<a class="site" href="{{ r.website }}" target="_blank" rel="noopener">{{ r.website }}</a>{% endif %}</td><td>{{ r.rating }}{% if r.reviews %} ({{ r.reviews }}){% endif %}</td><td>{% if r.maps_url %}<a class="maps" href="{{ r.maps_url }}" target="_blank" rel="noopener">open</a>{% endif %}</td></tr>{% endfor %}
+                <tr><th>Business</th><th>Type</th><th>Location</th><th>Phone</th><th>Website</th><th>Rating</th><th>Opening hours</th><th>Maps</th></tr>
+                {% for r in with_website %}<tr><td>{{ r.business_name }}</td><td>{{ r.primary_type or r.category }}</td><td>{{ r.location }}</td><td>{{ r.phone }}</td><td>{% if r.website %}<a class="site" href="{{ r.website }}" target="_blank" rel="noopener">{{ r.website }}</a>{% endif %}</td><td>{{ r.rating }}{% if r.reviews %} ({{ r.reviews }}){% endif %}</td><td style="max-width:240px;white-space:normal">{{ r.opening_hours }}</td><td>{% if r.maps_url %}<a class="maps" href="{{ r.maps_url }}" target="_blank" rel="noopener">open</a>{% endif %}</td></tr>{% endfor %}
               </table></div>{% else %}<div class="empty">No businesses with a website found.</div>{% endif %}
             </div>
           </div>
@@ -576,6 +595,16 @@ def index():
     cap = _query_cap()
     sel_states = request.form.getlist("states") if request.method == "POST" else []
 
+    # rating / review filters (default 0 = keep everything)
+    try:
+        min_rating = float(src.get("min_rating", 0) or 0)
+    except ValueError:
+        min_rating = 0.0
+    try:
+        min_reviews = int(float(src.get("min_reviews", 0) or 0))
+    except ValueError:
+        min_reviews = 0
+
     ctx = {
         "user": session.get("user", APP_USER),
         "countries": COUNTRY_LIST, "chip_cats": _chip_categories(), "server_key": server_key,
@@ -583,6 +612,7 @@ def index():
         "cities_text": src.get("cities", ""),
         "cats_text": src.get("categories", ", ".join(DEFAULT_CATEGORIES)),
         "pages": pages, "cap": cap,
+        "min_rating": min_rating, "min_reviews": min_reviews,
         "states_json": json.dumps(COUNTRY_DATA),
         "sel_states_json": json.dumps(sel_states),
         "ran": False, "error": None, "trimmed": False, "last": session.get("last"),
@@ -642,13 +672,16 @@ def index():
         except Exception as exc:  # noqa: BLE001
             ctx["error"] = f"Search failed: {exc}"
             break
-        for row in fl.extract_rows(places, location=loc, category=cat):
+        for row in fl.extract_rows(places, location=loc, category=cat, api_key=api_key):
             pid = row["place_id"]
             if pid and pid in seen:
                 continue
             if pid:
                 seen.add(pid)
             all_rows.append(row)
+
+    if min_rating or min_reviews:
+        all_rows = fl.filter_rows(all_rows, min_rating=min_rating, min_reviews=min_reviews)
 
     no_website, with_website = fl.split_leads(all_rows)
     session["last"] = {"no": len(no_website), "yes": len(with_website), "total": len(all_rows)}

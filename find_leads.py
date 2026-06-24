@@ -29,23 +29,19 @@ USAGE
         --locations "Paris, France" "New York, USA" "Dubai, UAE" \
         --categories "beauty salon" "dental clinic" "real estate agency"
 
-    # bias results toward a country (ISO 3166-1 code), optional
-    python find_leads.py --locations "London" --region GB --categories "cafe"
-
-    # India presets still work (cities / states / everything)
-    python find_leads.py --states Assam
-    python find_leads.py --cities Guwahati Shillong --categories "gym"
-    python find_leads.py --all-india
-
-    # verify the pipeline with no API key (uses a built-in mock response)
-    python find_leads.py --self-test
+    # only keep well-reviewed businesses (great for picking website clients)
+    python find_leads.py --locations "London" --categories "cafe" \
+        --min-rating 4.0 --min-reviews 10
 
 OUTPUT
 ------
     gmb-leads/output/<prefix>_no_website.csv   (+ .xlsx if openpyxl installed)
     gmb-leads/output/<prefix>_with_website.csv (+ .xlsx)
-Columns: business_name, category, location, city, state, phone, address,
-         website, maps_url, rating, reviews, business_status, place_id
+Columns (everything you need to build a client website):
+    business_name, category, primary_type, location, city, state, phone,
+    international_phone, address, website, maps_url, rating, reviews,
+    price_level, business_status, opening_hours, description, latitude,
+    longitude, plus_code, photo_urls, top_reviews, place_id
 """
 
 from __future__ import annotations
@@ -62,19 +58,36 @@ import requests
 
 PLACES_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText"
 
-# Only request the fields we need (keeps cost down and response small).
+# Request the fields we need. NOTE: the extra "atmosphere"/"enterprise" fields
+# below (opening hours, reviews, photos, editorial summary, price level) move
+# Text Search into a higher-priced Google billing tier. They're requested
+# because they're exactly what you need to build a website for a client, but be
+# aware each run costs a little more than a bare contact-only search.
 FIELD_MASK = ",".join([
+    # --- basics / contact ---
     "places.id",
     "places.displayName",
     "places.formattedAddress",
-    "places.websiteUri",
+    "places.shortFormattedAddress",
     "places.nationalPhoneNumber",
     "places.internationalPhoneNumber",
-    "places.rating",
-    "places.userRatingCount",
+    "places.websiteUri",
     "places.googleMapsUri",
     "places.businessStatus",
+    # --- classification ---
     "places.primaryTypeDisplayName",
+    "places.types",
+    "places.priceLevel",
+    # --- ratings / reviews ---
+    "places.rating",
+    "places.userRatingCount",
+    "places.reviews",
+    # --- website-building content ---
+    "places.editorialSummary",
+    "places.regularOpeningHours",
+    "places.location",
+    "places.plusCode",
+    "places.photos",
     "nextPageToken",
 ])
 
@@ -82,9 +95,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PRESETS_PATH = os.path.join(HERE, "presets.json")
 OUT_DIR = os.path.join(HERE, "output")
 
-COLUMNS = ["business_name", "category", "location", "city", "state", "phone",
-           "address", "website", "maps_url", "rating", "reviews",
-           "business_status", "place_id"]
+# How many reviews / photo links to keep per business.
+MAX_REVIEWS = 5
+MAX_PHOTOS = 5
+
+COLUMNS = [
+    "business_name", "category", "primary_type", "location", "city", "state",
+    "phone", "international_phone", "address",
+    "website", "maps_url",
+    "rating", "reviews", "price_level", "business_status",
+    "opening_hours", "description",
+    "latitude", "longitude", "plus_code",
+    "photo_urls", "top_reviews", "place_id",
+]
 
 
 def load_presets() -> dict:
@@ -141,34 +164,128 @@ def search_text(api_key: str, query: str, region_code: str | None = None,
     return places
 
 
+# Human-friendly labels for Google's PRICE_LEVEL_* enum.
+_PRICE_LEVEL_LABELS = {
+    "PRICE_LEVEL_FREE": "Free",
+    "PRICE_LEVEL_INEXPENSIVE": "$ (inexpensive)",
+    "PRICE_LEVEL_MODERATE": "$$ (moderate)",
+    "PRICE_LEVEL_EXPENSIVE": "$$$ (expensive)",
+    "PRICE_LEVEL_VERY_EXPENSIVE": "$$$$ (very expensive)",
+}
+
+
+def _format_opening_hours(place: dict) -> str:
+    """Join the weekday descriptions into one cell, e.g.
+    'Monday: 9 AM - 6 PM | Tuesday: 9 AM - 6 PM | ...'."""
+    hours = place.get("regularOpeningHours") or {}
+    descriptions = hours.get("weekdayDescriptions") or []
+    return " | ".join(descriptions)
+
+
+def _format_photo_urls(place: dict, api_key: str | None) -> str:
+    """Build ready-to-use Places Photo media URLs (great for a website gallery).
+
+    Each photo resource name looks like 'places/<id>/photos/<ref>'. Without an
+    API key we can't build a fetchable URL, so we fall back to the resource
+    names so nothing is lost.
+    """
+    photos = place.get("photos") or []
+    urls = []
+    for photo in photos[:MAX_PHOTOS]:
+        name = photo.get("name")
+        if not name:
+            continue
+        if api_key:
+            urls.append(
+                f"https://places.googleapis.com/v1/{name}/media"
+                f"?maxHeightPx=1200&maxWidthPx=1200&key={api_key}"
+            )
+        else:
+            urls.append(name)
+    return " | ".join(urls)
+
+
+def _format_reviews(place: dict) -> str:
+    """Flatten the top reviews into a single readable cell."""
+    reviews = place.get("reviews") or []
+    out = []
+    for rev in reviews[:MAX_REVIEWS]:
+        rating = rev.get("rating", "")
+        author = (rev.get("authorAttribution") or {}).get("displayName", "Anonymous")
+        when = rev.get("relativePublishingTimeDescription", "")
+        text = (rev.get("text") or {}).get("text", "").strip().replace("\n", " ")
+        stars = f"{rating}*" if rating != "" else ""
+        meta = " ".join(x for x in (stars, f"by {author}", f"({when})" if when else "") if x)
+        out.append(f"{meta}: {text}" if text else meta)
+    return "\n---\n".join(out)
+
+
 def extract_rows(places: list[dict], location: str = "", category: str = "",
-                 city: str = "", state: str = "") -> list[dict]:
+                 city: str = "", state: str = "",
+                 api_key: str | None = None) -> list[dict]:
     """Pure function: turn a Places API response list into normalized rows.
 
     `location` is the free-form place that was searched (e.g. "Paris, France").
     `city`/`state` stay available for the India presets but may be empty for
-    worldwide searches.
+    worldwide searches. `api_key` is only used to build fetchable photo URLs.
     """
     rows = []
     for p in places:
         website = p.get("websiteUri", "") or ""
+        geo = p.get("location") or {}
+        price_level = p.get("priceLevel", "") or ""
         rows.append({
             "business_name": (p.get("displayName") or {}).get("text", ""),
             "category": category,
+            "primary_type": (p.get("primaryTypeDisplayName") or {}).get("text", ""),
             "location": location,
             "city": city,
             "state": state,
             "phone": p.get("nationalPhoneNumber") or p.get("internationalPhoneNumber", ""),
-            "address": p.get("formattedAddress", ""),
+            "international_phone": p.get("internationalPhoneNumber", ""),
+            "address": p.get("formattedAddress", "") or p.get("shortFormattedAddress", ""),
             "website": website,
             "maps_url": p.get("googleMapsUri", ""),
             "rating": p.get("rating", ""),
             "reviews": p.get("userRatingCount", ""),
+            "price_level": _PRICE_LEVEL_LABELS.get(price_level, price_level),
             "business_status": p.get("businessStatus", ""),
+            "opening_hours": _format_opening_hours(p),
+            "description": (p.get("editorialSummary") or {}).get("text", ""),
+            "latitude": geo.get("latitude", ""),
+            "longitude": geo.get("longitude", ""),
+            "plus_code": (p.get("plusCode") or {}).get("globalCode", ""),
+            "photo_urls": _format_photo_urls(p, api_key),
+            "top_reviews": _format_reviews(p),
             "place_id": p.get("id", ""),
             "_website": website,
+            # numeric copies kept for filtering (strings/blank in the sheet)
+            "_rating": p.get("rating") or 0,
+            "_reviews": p.get("userRatingCount") or 0,
         })
     return rows
+
+
+def filter_rows(rows: list[dict], min_rating: float = 0.0,
+                min_reviews: int = 0) -> list[dict]:
+    """Keep only businesses meeting the rating / review-count thresholds.
+
+    Businesses with NO rating (rating == 0 / unrated) are dropped only when a
+    positive min_rating or min_reviews is requested - that way the default
+    (0 / 0) keeps everything, including brand-new unrated businesses.
+    """
+    if min_rating <= 0 and min_reviews <= 0:
+        return rows
+    kept = []
+    for r in rows:
+        rating = float(r.get("_rating") or 0)
+        reviews = int(r.get("_reviews") or 0)
+        if rating < min_rating:
+            continue
+        if reviews < min_reviews:
+            continue
+        kept.append(r)
+    return kept
 
 
 def split_leads(rows: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -206,10 +323,13 @@ def write_xlsx(path: str, rows: list[dict], title: str = "Leads",
         cell.fill = header_fill
     for r in rows:
         ws.append([r.get(k, "") for k in COLUMNS])
-    widths = {"business_name": 32, "category": 20, "location": 24, "city": 14,
-              "state": 18, "phone": 16, "address": 50, "website": 34,
-              "maps_url": 38, "rating": 8, "reviews": 9,
-              "business_status": 16, "place_id": 30}
+    widths = {"business_name": 32, "category": 20, "primary_type": 20,
+              "location": 24, "city": 14, "state": 18, "phone": 16,
+              "international_phone": 18, "address": 50, "website": 34,
+              "maps_url": 38, "rating": 8, "reviews": 9, "price_level": 18,
+              "business_status": 16, "opening_hours": 60, "description": 50,
+              "latitude": 12, "longitude": 12, "plus_code": 18,
+              "photo_urls": 60, "top_reviews": 70, "place_id": 30}
     for i, c in enumerate(COLUMNS, 1):
         ws.column_dimensions[get_column_letter(i)].width = widths.get(c, 18)
     ws.freeze_panes = "A2"
@@ -255,20 +375,49 @@ def run_self_test() -> int:
         "places": [
             {"id": "p1", "displayName": {"text": "Hill View Salon"},
              "formattedAddress": "Rue de Rivoli, Paris", "nationalPhoneNumber": "01 23 45 67 89",
+             "internationalPhoneNumber": "+33 1 23 45 67 89",
+             "primaryTypeDisplayName": {"text": "Beauty salon"},
              "rating": 4.3, "userRatingCount": 52, "googleMapsUri": "https://maps.google.com/?cid=1",
-             "businessStatus": "OPERATIONAL", "websiteUri": ""},
+             "businessStatus": "OPERATIONAL", "websiteUri": "",
+             "priceLevel": "PRICE_LEVEL_MODERATE",
+             "location": {"latitude": 48.8606, "longitude": 2.3376},
+             "plusCode": {"globalCode": "8FW4V75V+8Q"},
+             "editorialSummary": {"text": "Cosy neighbourhood salon for cuts and colour."},
+             "regularOpeningHours": {"weekdayDescriptions": [
+                 "Monday: 9:00 AM - 6:00 PM", "Tuesday: 9:00 AM - 6:00 PM"]},
+             "photos": [{"name": "places/p1/photos/AbC123"}],
+             "reviews": [{"rating": 5, "relativePublishingTimeDescription": "a month ago",
+                          "authorAttribution": {"displayName": "Marie"},
+                          "text": {"text": "Lovely cut, friendly staff."}}]},
             {"id": "p2", "displayName": {"text": "Seine Dental Care"},
              "formattedAddress": "Avenue Montaigne, Paris", "nationalPhoneNumber": "01 98 76 54 32",
+             "primaryTypeDisplayName": {"text": "Dentist"},
              "rating": 4.7, "userRatingCount": 120, "googleMapsUri": "https://maps.google.com/?cid=2",
              "businessStatus": "OPERATIONAL", "websiteUri": "https://example-dental.fr"},
+            {"id": "p3", "displayName": {"text": "Brand New Barber"},
+             "formattedAddress": "Rue Cler, Paris", "nationalPhoneNumber": "01 11 22 33 44",
+             "rating": 3.1, "userRatingCount": 4, "businessStatus": "OPERATIONAL",
+             "websiteUri": ""},
         ]
     }
-    rows = extract_rows(mock["places"], location="Paris, France", category="beauty salon")
+    rows = extract_rows(mock["places"], location="Paris, France",
+                        category="beauty salon", api_key="TEST_KEY")
     no_website, with_website = split_leads(rows)
-    assert len(rows) == 2, "row count wrong"
-    assert len(no_website) == 1 and len(with_website) == 1, "split logic broken"
+    assert len(rows) == 3, "row count wrong"
+    assert len(no_website) == 2 and len(with_website) == 1, "split logic broken"
     assert no_website[0]["business_name"] == "Hill View Salon"
     assert with_website[0]["website"] == "https://example-dental.fr"
+    # new website-building fields populated
+    assert no_website[0]["opening_hours"].startswith("Monday: 9:00 AM"), "opening hours missing"
+    assert no_website[0]["description"].startswith("Cosy"), "description missing"
+    assert no_website[0]["latitude"] == 48.8606, "geo missing"
+    assert "TEST_KEY" in no_website[0]["photo_urls"], "photo url missing"
+    assert "Marie" in no_website[0]["top_reviews"], "review missing"
+    assert no_website[0]["price_level"].startswith("$$"), "price level missing"
+    # rating / review filter
+    filtered = filter_rows(rows, min_rating=4.0, min_reviews=10)
+    assert len(filtered) == 2, "filter should drop the 3.1-star / 4-review business"
+    assert all(r["business_name"] != "Brand New Barber" for r in filtered)
     no_csv = os.path.join(OUT_DIR, "self_test_no_website.csv")
     yes_csv = os.path.join(OUT_DIR, "self_test_with_website.csv")
     write_csv(no_csv, no_website)
@@ -297,6 +446,10 @@ def main(argv: list[str]) -> int:
                     help="India presets: scan EVERY city in presets.json (large run)")
     ap.add_argument("--categories", nargs="*", help="search keywords / business types")
     ap.add_argument("--max-pages", type=int, default=3, help="pages per query (20 results each, max 3)")
+    ap.add_argument("--min-rating", type=float, default=0.0,
+                    help="only keep businesses with at least this Google rating (e.g. 4.0)")
+    ap.add_argument("--min-reviews", type=int, default=0,
+                    help="only keep businesses with at least this many reviews (e.g. 10)")
     ap.add_argument("--out", default=os.path.join(OUT_DIR, "worldwide_leads"),
                     help="output path prefix (no extension)")
     ap.add_argument("--api-key", default=os.environ.get("GOOGLE_MAPS_API_KEY"))
@@ -345,13 +498,20 @@ def main(argv: list[str]) -> int:
             places = search_text(args.api_key, query, region_code=region,
                                  max_pages=args.max_pages)
             for row in extract_rows(places, location=location, category=category,
-                                    city=city, state=state):
+                                    city=city, state=state, api_key=args.api_key):
                 pid = row["place_id"]
                 if pid and pid in seen:
                     continue
                 if pid:
                     seen.add(pid)
                 all_rows.append(row)
+
+    if args.min_rating or args.min_reviews:
+        before = len(all_rows)
+        all_rows = filter_rows(all_rows, min_rating=args.min_rating,
+                               min_reviews=args.min_reviews)
+        print(f"\nRating/review filter (>= {args.min_rating} stars, "
+              f">= {args.min_reviews} reviews): kept {len(all_rows)} of {before}.")
 
     no_website, with_website = split_leads(all_rows)
     print(f"\nCollected {len(all_rows)} unique businesses; "
