@@ -276,6 +276,9 @@ APP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
  tr:last-child td{border-bottom:0} tr:hover td{background:#fafdfc}
  a.maps{color:var(--teal);font-weight:600;text-decoration:none}
  a.site{color:var(--green-d);font-weight:600;text-decoration:none;word-break:break-all}
+ a.photo{display:inline-block;min-width:20px;text-align:center;margin:1px;padding:1px 6px;border:1px solid var(--teal);border-radius:6px;color:var(--teal);font-weight:700;font-size:12px;text-decoration:none}
+ a.photo:hover{background:var(--teal);color:#fff}
+ .muted{color:var(--muted)}
  .empty{padding:26px;text-align:center;color:var(--muted)}
  .menu-btn{display:none;width:38px;height:38px;border-radius:10px;border:1px solid var(--line);
    background:#fff;cursor:pointer;place-items:center}
@@ -435,14 +438,14 @@ APP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
               <div class="dlbar">{% if csv_no %}<a class="dl alt" download="leads_NO_website.csv" href="data:text/csv;base64,{{ csv_no }}">&darr; Download CSV (no website)</a>{% endif %}</div>
               {% if no_website %}<div class="tablewrap"><table>
                 <tr><th>Business</th><th>Type</th><th>Location</th><th>Phone</th><th>Address</th><th>Rating</th><th>Opening hours</th><th>Photos</th><th>Maps</th></tr>
-                {% for r in no_website %}<tr><td>{{ r.business_name }}</td><td>{{ r.primary_type or r.category }}</td><td>{{ r.location }}</td><td>{{ r.phone }}</td><td>{{ r.address }}</td><td>{{ r.rating }}{% if r.reviews %} ({{ r.reviews }}){% endif %}</td><td style="max-width:240px;white-space:normal">{{ r.opening_hours }}</td><td>{% if r.photo_urls %}<a class="maps" href="{{ r.photo_urls.split(' | ')[0] }}" target="_blank" rel="noopener">view</a>{% endif %}</td><td>{% if r.maps_url %}<a class="maps" href="{{ r.maps_url }}" target="_blank" rel="noopener">open</a>{% endif %}</td></tr>{% endfor %}
+                {% for r in no_website %}<tr><td>{{ r.business_name }}</td><td>{{ r.primary_type or r.category }}</td><td>{{ r.location }}</td><td>{{ r.phone }}</td><td>{{ r.address }}</td><td>{{ r.rating }}{% if r.reviews %} ({{ r.reviews }}){% endif %}</td><td style="max-width:240px;white-space:normal">{{ r.opening_hours }}</td><td style="white-space:nowrap">{% if r.photo_urls %}{% for u in r.photo_urls.split(' | ') %}<a class="photo" href="{{ u }}" target="_blank" rel="noopener" title="Photo {{ loop.index }}">{{ loop.index }}</a>{% endfor %}{% else %}<span class="muted">none</span>{% endif %}</td><td>{% if r.maps_url %}<a class="maps" href="{{ r.maps_url }}" target="_blank" rel="noopener">open</a>{% endif %}</td></tr>{% endfor %}
               </table></div>{% else %}<div class="empty">No no-website businesses found. Try other places/keywords.</div>{% endif %}
             </div>
             <div class="panel" id="panel-yes">
               <div class="dlbar">{% if csv_yes %}<a class="dl" download="leads_WITH_website.csv" href="data:text/csv;base64,{{ csv_yes }}">&darr; Download CSV (with website)</a>{% endif %}</div>
               {% if with_website %}<div class="tablewrap"><table>
-                <tr><th>Business</th><th>Type</th><th>Location</th><th>Phone</th><th>Website</th><th>Rating</th><th>Opening hours</th><th>Maps</th></tr>
-                {% for r in with_website %}<tr><td>{{ r.business_name }}</td><td>{{ r.primary_type or r.category }}</td><td>{{ r.location }}</td><td>{{ r.phone }}</td><td>{% if r.website %}<a class="site" href="{{ r.website }}" target="_blank" rel="noopener">{{ r.website }}</a>{% endif %}</td><td>{{ r.rating }}{% if r.reviews %} ({{ r.reviews }}){% endif %}</td><td style="max-width:240px;white-space:normal">{{ r.opening_hours }}</td><td>{% if r.maps_url %}<a class="maps" href="{{ r.maps_url }}" target="_blank" rel="noopener">open</a>{% endif %}</td></tr>{% endfor %}
+                <tr><th>Business</th><th>Type</th><th>Location</th><th>Phone</th><th>Website</th><th>Rating</th><th>Opening hours</th><th>Photos</th><th>Maps</th></tr>
+                {% for r in with_website %}<tr><td>{{ r.business_name }}</td><td>{{ r.primary_type or r.category }}</td><td>{{ r.location }}</td><td>{{ r.phone }}</td><td>{% if r.website %}<a class="site" href="{{ r.website }}" target="_blank" rel="noopener">{{ r.website }}</a>{% endif %}</td><td>{{ r.rating }}{% if r.reviews %} ({{ r.reviews }}){% endif %}</td><td style="max-width:240px;white-space:normal">{{ r.opening_hours }}</td><td style="white-space:nowrap">{% if r.photo_urls %}{% for u in r.photo_urls.split(' | ') %}<a class="photo" href="{{ u }}" target="_blank" rel="noopener" title="Photo {{ loop.index }}">{{ loop.index }}</a>{% endfor %}{% else %}<span class="muted">none</span>{% endif %}</td><td>{% if r.maps_url %}<a class="maps" href="{{ r.maps_url }}" target="_blank" rel="noopener">open</a>{% endif %}</td></tr>{% endfor %}
               </table></div>{% else %}<div class="empty">No businesses with a website found.</div>{% endif %}
             </div>
           </div>

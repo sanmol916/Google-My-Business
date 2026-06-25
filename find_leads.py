@@ -97,7 +97,7 @@ OUT_DIR = os.path.join(HERE, "output")
 
 # How many reviews / photo links to keep per business.
 MAX_REVIEWS = 5
-MAX_PHOTOS = 5
+MAX_PHOTOS = 8
 
 COLUMNS = [
     "business_name", "category", "primary_type", "location", "city", "state",
@@ -182,16 +182,41 @@ def _format_opening_hours(place: dict) -> str:
     return " | ".join(descriptions)
 
 
-def _format_photo_urls(place: dict, api_key: str | None) -> str:
-    """Build ready-to-use Places Photo media URLs (great for a website gallery).
+def _photo_is_owner(photo: dict, business_name: str) -> bool:
+    """Best-effort guess at whether a photo was uploaded by the business owner.
 
-    Each photo resource name looks like 'places/<id>/photos/<ref>'. Without an
-    API key we can't build a fetchable URL, so we fall back to the resource
-    names so nothing is lost.
+    The Places API does NOT expose a definitive owner/customer flag, but
+    owner-uploaded photos are usually attributed to the business itself, so we
+    treat a photo as an "owner" photo when one of its author attributions
+    matches the business name. Everything else is treated as a customer photo.
+    """
+    if not business_name:
+        return False
+    bn = business_name.strip().lower()
+    for attr in photo.get("authorAttributions") or []:
+        name = (attr.get("displayName") or "").strip().lower()
+        if name and (name == bn or name in bn or bn in name):
+            return True
+    return False
+
+
+def _format_photo_urls(place: dict, api_key: str | None) -> str:
+    """Build up to MAX_PHOTOS ready-to-use Places Photo media URLs.
+
+    Owner-uploaded photos are listed FIRST (best for a client website); if there
+    aren't enough, customer photos fill the remaining slots. Each photo resource
+    name looks like 'places/<id>/photos/<ref>'. Without an API key we can't build
+    a fetchable URL, so we fall back to the resource names so nothing is lost.
     """
     photos = place.get("photos") or []
+    business_name = (place.get("displayName") or {}).get("text", "")
+
+    owner_photos = [p for p in photos if _photo_is_owner(p, business_name)]
+    other_photos = [p for p in photos if not _photo_is_owner(p, business_name)]
+    ordered = (owner_photos + other_photos)[:MAX_PHOTOS]
+
     urls = []
-    for photo in photos[:MAX_PHOTOS]:
+    for photo in ordered:
         name = photo.get("name")
         if not name:
             continue
